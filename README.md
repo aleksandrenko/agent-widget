@@ -52,6 +52,16 @@ Two modules, off until you turn them on in **Modules**, open as columns to the r
 - Click a row for the **preview** column: what failed (log excerpt, failed tests and their errors), **Open CI**, **Open PR** and **Investigate with AI**, which opens a new Claude Code session in the repo's checkout with what failed as the prompt (you read it and press Enter).
 - The menu bar shows `active/red` for them after the owl's count, e.g. `2 · 19/1`. The ■ on a column turns its module off. `collector/guardian.py` fetches them once a minute with `gh` (no AI) into `~/.agent-widget/guardian.json`; `config.json → guardian` can override its settings.
 
+### Support channel
+A module (off until you turn it on in **Modules → Support channel**) that opens as a panel under the panel and its columns, with its own size: drag its right edge, bottom edge or corner.
+- Pick the Slack channel from its header or **Modules → Support channel…** (a name, link or id; you must be in the channel). It needs a Slack user token that can read channels: run `setup-slack-token.sh` (again, if you made one before this module).
+- **On duty** switch, in the header and in the menu bar menu: while on, `collector/support.py` reads the channel every 10 seconds, also while the panel is hidden, and every new message or thread reply by someone else comes as a notification (click it to jump to the message), a **NEW** mark and the owl's count. What is there when the shift starts is not new.
+- One card per message of the last 3 days with its whole text and its thread, and:
+  - **Explain it**: `claude -p` reads the thread and the portal code and explains, in Bulgarian, what it is, how urgent, the likely cause and where to look.
+  - **Draft a reply**: a draft for the thread, in the thread's language, with **Copy** and **Open thread**. Nothing is posted for you.
+  - **Make a PR**: a new Claude Code session in the portal checkout with the thread as the prompt (you read it and press Enter).
+  - Explain and Draft run in the background with only Read, Grep and Glob and no MCP servers, since the Slack text is written by others. They need the `claude` CLI signed in (`claude`, then `/login`); when it can't answer, **Open in Claude Code** asks the same in a desktop session.
+
 ### Size, modules and themes
 - **Resize** the panel from any edge or corner; the cursor turns into the matching arrows over it. Until you change its height by hand it fits its tasks; after that it keeps your height, the tasks scroll between the header and the footer, and a **see all** button over the fade at the bottom fits it to all of them again (so does a double-click on the top or bottom edge). The header shows how many tasks there are: `TheWatcher (8)`.
 - **Modules** in the menu bar menu turn parts of the panel on and off: e2e tests status, portal last release, mobile last release, my GitHub PRs, my monthly Jira tickets, Claude limits, my calendar meetings, Slack alerts. A module that is off isn't fetched either. To add one: a case in `Module` (`App/Model.swift`), a check where the panel draws it, and its name in the collector's `OFF` check if it fetches something.

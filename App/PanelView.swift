@@ -35,6 +35,8 @@ final class Store: ObservableObject {
     var laidOutHeight: CGFloat = 0
     /// How much wider the window is than the panel: the CI and e2e columns beside it.
     var extraWidth: CGFloat = 0
+    /// How much taller the window is than the panel: the support panel under it.
+    var extraHeight: CGFloat = 0
     /// The panel's window: resizing from the left or top edge moves it.
     weak var window: NSWindow?
     /// The modules turned off in the menu bar menu → Modules.
@@ -565,14 +567,23 @@ struct ResizeHandle: View {
                     }
                     if position.y != 0 {
                         // Up to the screen's edge on the side that moves: the top for the top edge, the bottom for the bottom one.
-                        let tallest = position.y < 0 ? from.height + screen.maxY - from.frame.maxY : from.frame.maxY - screen.minY - 8
-                        frame.size.height = min(tallest, max(Store.minHeight, from.height - CGFloat(position.y) * (mouse.y - from.mouse.y)))
-                        frame.origin.y = (position.y < 0 ? from.frame.maxY + frame.height - from.height : from.frame.maxY) - frame.height
-                        store.height = frame.height
+                        // Only the panel changes height; the support panel under it keeps its own.
+                        let extra = store.extraHeight
+                        let tallest = position.y < 0 ? from.height + screen.maxY - from.frame.maxY : from.frame.maxY - screen.minY - 8 - extra
+                        let panel = min(tallest, max(Store.minHeight, from.height - CGFloat(position.y) * (mouse.y - from.mouse.y)))
+                        frame.size.height = panel + extra
+                        frame.origin.y = position.y < 0 ? from.frame.minY : from.frame.maxY - frame.height
+                        store.height = panel
                     }
                     window.setFrame(frame, display: true)  // size and corner at once, so the far edge stays put
                 }
-                .onEnded { _ in start = nil })
+                .onEnded { _ in
+                    start = nil
+                    // The columns beside the panel may be taller than it: fit the window to all of its content again.
+                    if let window = store.window, let fitting = window.contentView?.fittingSize, fitting.height > 0, fitting != window.frame.size {
+                        window.setFrame(NSRect(x: window.frame.minX, y: window.frame.maxY - fitting.height, width: fitting.width, height: fitting.height), display: true)
+                    }
+                })
     }
 }
 

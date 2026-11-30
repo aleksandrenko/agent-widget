@@ -19,6 +19,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The CI and e2e gate columns (modules ciRuns and e2eGates), filled by collector/guardian.py.
     private let guardian = GuardianStore()
     private var guardianCollecting = false
+    /// The support channel panel (module support), filled by collector/support.py every 10 s while on duty.
+    private let support = SupportStore()
+    private var supportCollecting = false
+    private var supportTimer: Timer?
+    private var supportWatch: AnyCancellable?
+    private var dutyWatch: AnyCancellable?
     private var panel: DesktopPanel!
     private var timer: Timer?
     private var updateTimer: Timer?
@@ -53,11 +59,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store.modulesOff.formUnion(Module.offByDefault)
             UserDefaults.standard.set(true, forKey: "modulesSeeded.guardian")
         }
-        let host = NSHostingView(rootView: WatcherRoot(store: store, guardian: guardian, meetings: meetings,
+        if !UserDefaults.standard.bool(forKey: "modulesSeeded.support") {
+            store.modulesOff.insert(.support)
+            UserDefaults.standard.set(true, forKey: "modulesSeeded.support")
+        }
+        let host = NSHostingView(rootView: WatcherRoot(store: store, guardian: guardian, support: support, meetings: meetings,
                                                        open: { [weak self] in self?.open($0) },
                                                        resized: { [weak self] in self?.panel?.fit($0) },
                                                        refresh: { [weak self] in self?.refreshNow() },
-                                                       turnOff: { [weak self] in self?.turnOff($0) }))
+                                                       turnOff: { [weak self] in self?.turnOff($0) },
+                                                       pickChannel: { [weak self] in self?.pickSupportChannel() }))
         host.sizingOptions = []
         panel = DesktopPanel(content: host)
         panel.setFrameTopLeftPoint(savedTopLeft())
@@ -129,6 +140,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { Updater.shared.checkIfDue() }
         }
         collect()
+        startSupport()
         timer = Timer.scheduledTimer(withTimeInterval: Self.interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, !self.store.hidden else { return }  // out of sight: no updates until it's opened again
@@ -142,6 +154,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         if urls.contains(where: { $0.host == "refresh" }) { collect() }
         if urls.contains(where: { $0.host == "setup" }) { showSetup() }
+        // agentwidget://support?ts=…: a click on a support notification opens the panel at that message.
+        if let url = urls.first(where: { $0.host == "support" }) {
+            store.modulesOff.remove(.support)
+            store.hidden = false
+            support.focus = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "ts" }?.value
+        }
         // agentwidget://preview?ci or ?e2e: opens the first red (or orange) run of that column in the preview.
         if let url = urls.first(where: { $0.host == "preview" }) {
             if url.query == "e2e", let row = guardian.state?.e2e?.rows.first(where: { $0.state == "failed" || $0.state == "warning" }) {
@@ -251,16 +269,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Someone wants you: an agent asked you something, or Slack has unread DMs or mentions.
     private var wantsAttention: Bool {
+        if supportNew > 0 { return true }
         guard let snapshot = store.snapshot else { return false }
         return snapshot.tasks.contains { $0.agent == "waiting" } || (store.isOn(.slack) && snapshot.slack?.contains { $0.count > 0 } == true)
     }
 
+    /// New support channel messages you haven't looked at, while on duty.
+    private var supportNew: Int { store.isOn(.support) ? support.newCount : 0 }
+
     /// How many want you: agents waiting for your answer plus unread Slack DMs and mentions.
     private var attentionCount: Int {
-        guard let snapshot = store.snapshot else { return 0 }
+        guard let snapshot = store.snapshot else { return supportNew }
         let agents = snapshot.tasks.filter { $0.agent == "waiting" }.count
         let slack = store.isOn(.slack) ? snapshot.slack?.reduce(0, { $0 + $1.count }) ?? 0 : 0
-        return agents + slack
+        return agents + slack + supportNew
     }
 
     /// While someone wants you, the owl in the menu bar blinks every few seconds and shows how many want you.
@@ -317,6 +339,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pin = NSMenuItem(title: L("Закачи над всички прозорци", "Pin above all windows"), action: #selector(togglePin), keyEquivalent: "")
         pin.state = store.pinned ? .on : .off
         menu.addItem(pin)
+        if store.isOn(.support) {
+            let duty = NSMenuItem(title: L("На смяна в support", "On support duty"), action: #selector(toggleDuty), keyEquivalent: "")
+            duty.state = support.onDuty ? .on : .off
+            menu.addItem(duty)
+        }
         menu.addItem(.separator())
         for line in summary() {
             let info = NSMenuItem(title: line, action: nil, keyEquivalent: "")
@@ -361,6 +388,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         forget.target = self
         repos.submenu?.addItem(forget)
         modules.submenu?.addItem(repos)
+        let channel = NSMenuItem(title: support.channel.isEmpty ? L("Support канал…", "Support channel…") : L("Support канал: #\(support.channel)…", "Support channel: #\(support.channel)…"),
+                                 action: #selector(pickSupportChannel), keyEquivalent: "")
+        channel.target = self
+        modules.submenu?.addItem(channel)
         menu.addItem(modules)
         let themes = NSMenuItem(title: L("Теми", "Themes"), action: nil, keyEquivalent: "")
         themes.submenu = NSMenu()
@@ -389,6 +420,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let waiting = tasks.filter { $0.agent == "waiting" }.count
         let working = tasks.filter { $0.agent == "working" }.count
         var lines = [L("\(tasks.count) задачи · \(working) работят · \(waiting) чакат теб", "\(tasks.count) tasks · \(working) working · \(waiting) waiting for you")]
+        if store.isOn(.support), support.onDuty {
+            lines.append(L("Support: на смяна · \(support.newCount) нови", "Support: on duty · \(support.newCount) new"))
+        }
         if store.isOn(.slack), let unread = snapshot.slack?.reduce(0, { $0 + $1.count }), unread > 0 { lines.append(L("Slack: \(unread) непрочетени", "Slack: \(unread) unread")) }
         let now = Date()
         if store.isOn(.calendar) {
@@ -512,6 +546,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if module == .calendar, store.isOn(.calendar) { meetings.start() }  // asks for access the first time
         if !store.isOn(.ciRuns), case .ci = guardian.selected { guardian.selected = nil }
         if !store.isOn(.e2eGates), case .e2e = guardian.selected { guardian.selected = nil }
+        if module == .support, store.isOn(.support) {
+            if support.channel.isEmpty { pickSupportChannel() }
+            collectSupport()
+        }
         updateBlink()
         refreshNow()
     }
@@ -522,6 +560,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if module == .ciRuns, case .ci = guardian.selected { guardian.selected = nil }
         if module == .e2eGates, case .e2e = guardian.selected { guardian.selected = nil }
         updateBlink()
+    }
+
+    // MARK: Support channel
+
+    /// Every 10 s, also while the panel is hidden: being told at once is the point of being on duty.
+    private func startSupport() {
+        supportWatch = support.$state.sink { [weak self] _ in DispatchQueue.main.async { self?.updateBlink() } }
+        dutyWatch = support.$onDuty.dropFirst().sink { [weak self] on in
+            DispatchQueue.main.async {
+                if on { self?.collectSupport() }
+                self?.updateBlink()
+            }
+        }
+        collectSupport(force: support.state == nil)  // off duty too: show the channel (or what is missing) once
+        supportTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.collectSupport() }
+        }
+    }
+
+    @objc private func toggleDuty() {
+        support.onDuty.toggle()
+    }
+
+    @objc private func pickSupportChannel() {
+        let alert = NSAlert()
+        alert.messageText = L("Кой Slack канал да следя?", "Which Slack channel should I watch?")
+        alert.informativeText = L("Име (support-portal), линк към канала или id. Трябва да си в канала.",
+                                  "A name (support-portal), a link to the channel or its id. You need to be in the channel.")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.placeholderString = "support-portal"
+        field.stringValue = support.channel
+        alert.accessoryView = field
+        alert.addButton(withTitle: L("Следи", "Watch"))
+        alert.addButton(withTitle: L("Отказ", "Cancel"))
+        NSApp.activate()
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return NSSound.beep() }
+        support.channel = text.hasPrefix("http") ? text : String(text.drop(while: { $0 == "#" }))
+        store.modulesOff.remove(.support)
+        collectSupport(force: true)
+    }
+
+    private static var supportCollector: String {
+        Bundle.main.path(forResource: "support", ofType: "py", inDirectory: "collector")
+            ?? NSHomeDirectory() + "/agent-widget/collector/support.py"
+    }
+
+    /// Runs collector/support.py while the module is on, you are on duty and a channel is picked
+    /// (`force`: once off duty too, to show the channel right after it is picked).
+    private func collectSupport(force: Bool = false) {
+        guard store.isOn(.support), support.onDuty || force, !support.channel.isEmpty, !supportCollecting, Demo.directory == nil else { return }
+        supportCollecting = true
+        support.refreshing = true
+        let home = NSHomeDirectory()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: Setup.python)
+        process.arguments = [Self.supportCollector, "--channel", support.channel]
+        process.environment = ["HOME": home, "USER": NSUserName(), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]
+        process.standardOutput = FileHandle.nullDevice
+        let log = FileHandle(forWritingAtPath: "\(home)/.agent-widget/collect.log")
+        log?.seekToEndOfFile()
+        process.standardError = log ?? FileHandle.nullDevice
+        process.terminationHandler = { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.supportCollecting = false
+                self.support.refreshing = false
+                self.support.loaded(SupportState.load())
+            }
+        }
+        do {
+            try process.run()
+        } catch {
+            supportCollecting = false
+            support.refreshing = false
+        }
     }
 
     // MARK: CI repositories

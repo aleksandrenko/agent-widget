@@ -523,29 +523,37 @@ struct E2EPreview: View {
     }
 }
 
-/// The window's content: the panel, and beside it the CI and e2e columns when those modules are on.
-/// It reports the size of the whole row, so the window grows to the right as columns open.
+/// The window's content: the panel, beside it the CI and e2e columns, and under them the support panel,
+/// whichever modules are on. It reports the size of the whole, so the window grows as parts open.
 struct WatcherRoot: View {
     @ObservedObject var store: Store
     @ObservedObject var guardian: GuardianStore
+    @ObservedObject var support: SupportStore
     let meetings: Meetings
     let open: (String) -> Void
     let resized: (CGSize) -> Void
     let refresh: () -> Void
     let turnOff: (Module) -> Void
+    let pickChannel: () -> Void
     @State private var panelHeight: CGFloat = 0
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
-            PanelView(store: store, meetings: meetings, open: open, resized: { _ in }, refresh: refresh)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { panelHeight = $0 }
-            if store.isOn(.ciRuns) || store.isOn(.e2eGates) {
-                GuardianColumns(store: store, guardian: guardian, height: panelHeight, turnOff: turnOff)
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                PanelView(store: store, meetings: meetings, open: open, resized: { _ in }, refresh: refresh)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { panelHeight = $0 }
+                if store.isOn(.ciRuns) || store.isOn(.e2eGates) {
+                    GuardianColumns(store: store, guardian: guardian, height: panelHeight, turnOff: turnOff)
+                }
+            }
+            if store.isOn(.support) {
+                SupportPanel(store: store, support: support, pickChannel: pickChannel, turnOff: { turnOff(.support) })
             }
         }
         .fixedSize()
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { size in
             store.extraWidth = max(0, size.width - store.width)
+            store.extraHeight = max(0, size.height - panelHeight)
             resized(size)
         }
     }

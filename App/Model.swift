@@ -22,10 +22,10 @@ func L(_ bg: String, _ en: String) -> String {
 /// its name, a `store.isOn(.x)` check where the panel draws it, and the same name in the collector's `OFF`
 /// check if it fetches something.
 enum Module: String, CaseIterable {
-    case e2e, portal, mobile, prs, jira, limit, calendar, slack, score, ciRuns, e2eGates
+    case e2e, portal, mobile, prs, jira, limit, calendar, slack, score, ciRuns, e2eGates, support
     static let offKey = "modulesOff"
-    /// Off until you turn them on: the columns beside the panel.
-    static let offByDefault: [Module] = [.ciRuns, .e2eGates]
+    /// Off until you turn them on: the columns beside the panel and the support panel under them.
+    static let offByDefault: [Module] = [.ciRuns, .e2eGates, .support]
 
     var name: String {
         switch self {
@@ -40,6 +40,7 @@ enum Module: String, CaseIterable {
         case .score: L("Моите точки за месеца", "My monthly score")
         case .ciRuns: L("CI на репотата (колона)", "CI of my repos (column)")
         case .e2eGates: L("E2E гейтове (колона)", "E2E gates (column)")
+        case .support: L("Support канал (панел отдолу)", "Support channel (panel below)")
         }
     }
 }
