@@ -36,7 +36,7 @@ for arch in $ARCHS; do
 done
 lipo -create "$BUILD"/TheWatcher-* -output "$APP/Contents/MacOS/TheWatcher"
 cp App/Resources/*.svg App/AppIcon.icns "$APP/Contents/Resources/"
-mkdir -p "$APP/Contents/Resources/collector" && cp collector/collect.py "$APP/Contents/Resources/collector/"
+mkdir -p "$APP/Contents/Resources/collector" && cp collector/collect.py collector/guardian.py "$APP/Contents/Resources/collector/"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

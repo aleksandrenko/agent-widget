@@ -45,6 +45,13 @@ Unread direct messages and mentions appear under the tasks, one line each, and d
 - **Calendar**: how many of today's meetings are still ahead (the one you're in counts, finished ones don't). Ten minutes before a meeting it turns into an orange `3 · 4 мин` pill; during a meeting it turns into a red `3 · в среща` pill. Click it to join the call.
 - **Week bar**: the panel's bottom edge fills in your accent colour from Monday 09:00 to Friday 18:00. Hover it for the day and the week's progress.
 
+### CI and e2e gate columns
+Two modules, off until you turn them on in **Modules**, open as columns to the right of the panel:
+- **CI of my repos**: the `PR` and `Main` workflow runs of the repositories in **Modules → CI repositories** (add one by name, `owner/name` or link). One row per branch with its newest run; `★ master` first, with a red line while master is red. A red row says why, from the failed job's log (the TypeScript error, the failing spec and test, the lint rule).
+- **E2E gates**: the CDv2 gates, one row per launch with its retries folded in. `★ ПРОД` marks the scheduled deploy train (`cd-scheduler`). Blue running, **orange** suites failed but a retry is running or about to start, **red** failed for good.
+- Click a row for the **preview** column: what failed (log excerpt, failed tests and their errors), **Open CI**, **Open PR** and **Investigate with AI**, which opens a new Claude Code session in the repo's checkout with what failed as the prompt (you read it and press Enter).
+- The menu bar shows `active/red` for them after the owl's count, e.g. `2 · 19/1`. The ■ on a column turns its module off. `collector/guardian.py` fetches them once a minute with `gh` (no AI) into `~/.agent-widget/guardian.json`; `config.json → guardian` can override its settings.
+
 ### Size, modules and themes
 - **Resize** the panel from any edge or corner; the cursor turns into the matching arrows over it. Until you change its height by hand it fits its tasks; after that it keeps your height, the tasks scroll between the header and the footer, and a **see all** button over the fade at the bottom fits it to all of them again (so does a double-click on the top or bottom edge). The header shows how many tasks there are: `TheWatcher (8)`.
 - **Modules** in the menu bar menu turn parts of the panel on and off: e2e tests status, portal last release, mobile last release, my GitHub PRs, my monthly Jira tickets, Claude limits, my calendar meetings, Slack alerts. A module that is off isn't fetched either. To add one: a case in `Module` (`App/Model.swift`), a check where the panel draws it, and its name in the collector's `OFF` check if it fetches something.

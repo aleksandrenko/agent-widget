@@ -33,6 +33,8 @@ final class Store: ObservableObject {
     }
     /// The panel's height as laid out, where a drag on the bottom edge starts from.
     var laidOutHeight: CGFloat = 0
+    /// How much wider the window is than the panel: the CI and e2e columns beside it.
+    var extraWidth: CGFloat = 0
     /// The panel's window: resizing from the left or top edge moves it.
     weak var window: NSWindow?
     /// The modules turned off in the menu bar menu → Modules.
@@ -554,9 +556,12 @@ struct ResizeHandle: View {
                     start = from
                     var frame = from.frame
                     if position.x != 0 {
-                        frame.size.width = min(Self.widths.upperBound, max(Self.widths.lowerBound, from.frame.width + CGFloat(position.x) * (mouse.x - from.mouse.x)))
+                        // Only the panel changes width; the columns beside it keep theirs.
+                        let panel = min(Self.widths.upperBound, max(Self.widths.lowerBound,
+                                                                    from.frame.width - store.extraWidth + CGFloat(position.x) * (mouse.x - from.mouse.x)))
+                        frame.size.width = panel + store.extraWidth
                         if position.x < 0 { frame.origin.x = from.frame.maxX - frame.width }
-                        store.width = frame.width
+                        store.width = panel
                     }
                     if position.y != 0 {
                         // Up to the screen's edge on the side that moves: the top for the top edge, the bottom for the bottom one.

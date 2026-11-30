@@ -16,6 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private let store = Store()
     private let meetings = Meetings()
+    /// The CI and e2e gate columns (modules ciRuns and e2eGates), filled by collector/guardian.py.
+    private let guardian = GuardianStore()
+    private var guardianCollecting = false
     private var panel: DesktopPanel!
     private var timer: Timer?
     private var updateTimer: Timer?
@@ -45,10 +48,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.terminate(nil)
             return
         }
-        let host = NSHostingView(rootView: PanelView(store: store, meetings: meetings,
-                                                     open: { [weak self] in self?.open($0) },
-                                                     resized: { [weak self] in self?.panel?.fit($0) },
-                                                     refresh: { [weak self] in self?.refreshNow() }))
+        // The CI and e2e columns are new modules: off until you turn them on.
+        if !UserDefaults.standard.bool(forKey: "modulesSeeded.guardian") {
+            store.modulesOff.formUnion(Module.offByDefault)
+            UserDefaults.standard.set(true, forKey: "modulesSeeded.guardian")
+        }
+        let host = NSHostingView(rootView: WatcherRoot(store: store, guardian: guardian, meetings: meetings,
+                                                       open: { [weak self] in self?.open($0) },
+                                                       resized: { [weak self] in self?.panel?.fit($0) },
+                                                       refresh: { [weak self] in self?.refreshNow() },
+                                                       turnOff: { [weak self] in self?.turnOff($0) }))
         host.sizingOptions = []
         panel = DesktopPanel(content: host)
         panel.setFrameTopLeftPoint(savedTopLeft())
@@ -133,6 +142,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func application(_ application: NSApplication, open urls: [URL]) {
         if urls.contains(where: { $0.host == "refresh" }) { collect() }
         if urls.contains(where: { $0.host == "setup" }) { showSetup() }
+        // agentwidget://preview?ci or ?e2e: opens the first red (or orange) run of that column in the preview.
+        if let url = urls.first(where: { $0.host == "preview" }) {
+            if url.query == "e2e", let row = guardian.state?.e2e?.rows.first(where: { $0.state == "failed" || $0.state == "warning" }) {
+                guardian.selected = .e2e(row.launch)
+            } else if let row = guardian.state?.ci?.rows.first(where: { $0.state == "failed" }) {
+                guardian.selected = .ci(row.id)
+            }
+        }
         if urls.contains(where: { $0.host == "snapshot" }) {
             let dir = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".agent-widget")
             snapshot(to: dir.appendingPathComponent("panel.png"))
@@ -249,9 +266,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// While someone wants you, the owl in the menu bar blinks every few seconds and shows how many want you.
     private func updateBlink() {
         let count = attentionCount
-        statusItem?.button?.attributedTitle = NSAttributedString(
-            string: count > 0 ? "\(count)" : "",
-            attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)])
+        let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        let title = NSMutableAttributedString(string: count > 0 ? "\(count)" : "", attributes: [.font: font])
+        // The CI and e2e columns: runs going on now / reds that need a person, e.g. 19/1.
+        let ciOn = store.isOn(.ciRuns), e2eOn = store.isOn(.e2eGates)
+        if ciOn || e2eOn, let state = guardian.state {
+            let red = state.red(ci: ciOn, e2e: e2eOn)
+            title.append(NSAttributedString(string: "\(title.length > 0 ? " · " : "")\(state.active(ci: ciOn, e2e: e2eOn))/", attributes: [.font: font]))
+            title.append(NSAttributedString(string: "\(red)", attributes: [.font: font, .foregroundColor: red > 0 ? NSColor.systemRed : NSColor.labelColor]))
+        }
+        statusItem?.button?.attributedTitle = title
         guard wantsAttention else {
             blinkTimer?.invalidate()
             blinkTimer = nil
@@ -319,6 +343,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item.target = self
             modules.submenu?.addItem(item)
         }
+        modules.submenu?.addItem(.separator())
+        let repos = NSMenuItem(title: L("CI репота", "CI repositories"), action: nil, keyEquivalent: "")
+        repos.submenu = NSMenu()
+        for repo in Repos.known {
+            let item = NSMenuItem(title: repo, action: #selector(toggleRepo(_:)), keyEquivalent: "")
+            item.representedObject = repo
+            item.state = Repos.watched.contains(repo) ? .on : .off
+            item.target = self
+            repos.submenu?.addItem(item)
+        }
+        repos.submenu?.addItem(.separator())
+        let add = NSMenuItem(title: L("Добави репо…", "Add a repository…"), action: #selector(addRepo), keyEquivalent: "")
+        add.target = self
+        repos.submenu?.addItem(add)
+        let forget = NSMenuItem(title: L("Махни неследените", "Forget the unwatched"), action: #selector(forgetRepos), keyEquivalent: "")
+        forget.target = self
+        repos.submenu?.addItem(forget)
+        modules.submenu?.addItem(repos)
         menu.addItem(modules)
         let themes = NSMenuItem(title: L("Теми", "Themes"), action: nil, keyEquivalent: "")
         themes.submenu = NSMenu()
@@ -468,8 +510,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let module = (sender.representedObject as? String).flatMap(Module.init(rawValue:)) else { return }
         if store.modulesOff.contains(module) { store.modulesOff.remove(module) } else { store.modulesOff.insert(module) }
         if module == .calendar, store.isOn(.calendar) { meetings.start() }  // asks for access the first time
+        if !store.isOn(.ciRuns), case .ci = guardian.selected { guardian.selected = nil }
+        if !store.isOn(.e2eGates), case .e2e = guardian.selected { guardian.selected = nil }
         updateBlink()
         refreshNow()
+    }
+
+    /// The ■ on a column: the same as turning its module off in the menu.
+    private func turnOff(_ module: Module) {
+        store.modulesOff.insert(module)
+        if module == .ciRuns, case .ci = guardian.selected { guardian.selected = nil }
+        if module == .e2eGates, case .e2e = guardian.selected { guardian.selected = nil }
+        updateBlink()
+    }
+
+    // MARK: CI repositories
+
+    @objc private func toggleRepo(_ sender: NSMenuItem) {
+        guard let repo = sender.representedObject as? String else { return }
+        var watched = Repos.watched
+        if let i = watched.firstIndex(of: repo) { watched.remove(at: i) } else { watched.append(repo) }
+        Repos.watched = watched
+        guardian.reposChanged += 1
+        if !store.isOn(.ciRuns) { store.modulesOff.remove(.ciRuns) }  // picking a repo means you want the column
+        collectGuardian()
+    }
+
+    @objc private func addRepo() {
+        let alert = NSAlert()
+        alert.messageText = L("Следи CI на репо", "Watch a repository's CI")
+        alert.informativeText = L("Име (portal), owner/име (payhawk/portal) или линк към GitHub. Следят се workflow-ите PR и Main.",
+                                  "A name (portal), owner/name (payhawk/portal) or a GitHub link. Its PR and Main workflows are watched.")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
+        field.placeholderString = "payhawk/public-api"
+        alert.accessoryView = field
+        alert.addButton(withTitle: L("Добави", "Add"))
+        alert.addButton(withTitle: L("Отказ", "Cancel"))
+        NSApp.activate()
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        guard let repo = Repos.normalize(field.stringValue) else {
+            NSSound.beep()
+            return
+        }
+        Repos.known = Array(Set(Repos.known + [repo])).sorted()
+        if !Repos.watched.contains(repo) { Repos.watched += [repo] }
+        guardian.reposChanged += 1
+        store.modulesOff.remove(.ciRuns)
+        updateBlink()
+        collectGuardian()
+    }
+
+    @objc private func forgetRepos() {
+        Repos.known = Repos.watched
+    }
+
+    // MARK: CI and e2e collector
+
+    private static var guardianCollector: String {
+        Bundle.main.path(forResource: "guardian", ofType: "py", inDirectory: "collector")
+            ?? NSHomeDirectory() + "/agent-widget/collector/guardian.py"
+    }
+
+    /// Runs collector/guardian.py for the columns that are on (a module that is off is not fetched).
+    private func collectGuardian() {
+        let ci = store.isOn(.ciRuns), e2e = store.isOn(.e2eGates)
+        guard ci || e2e, !guardianCollecting, Demo.directory == nil else { return }
+        guardianCollecting = true
+        guardian.refreshing = true
+        let home = NSHomeDirectory()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: Setup.python)
+        process.arguments = [Self.guardianCollector] + (ci ? ["--ci"] : []) + (e2e ? ["--e2e"] : [])
+            + ["--repos", Repos.watched.joined(separator: ",")]
+        process.environment = ["HOME": home, "USER": NSUserName(), "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"]
+        process.standardOutput = FileHandle.nullDevice
+        let log = FileHandle(forWritingAtPath: "\(home)/.agent-widget/collect.log")
+        log?.seekToEndOfFile()
+        process.standardError = log ?? FileHandle.nullDevice
+        process.terminationHandler = { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.guardianCollecting = false
+                self.guardian.refreshing = false
+                self.guardian.state = GuardianState.load()
+                self.updateBlink()
+            }
+        }
+        do {
+            try process.run()
+        } catch {
+            guardianCollecting = false
+            guardian.refreshing = false
+        }
     }
 
     @objc private func downloadUpdate() {
@@ -535,6 +668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func collect(local: Bool = false) {
+        if !local { collectGuardian() }  // the CI and e2e columns refresh with the full collect, once a minute
         guard !collecting else {
             if !local { collectAgain = true }
             return
