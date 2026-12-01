@@ -11,16 +11,19 @@ struct SupportPanel: View {
     let turnOff: () -> Void
 
     var body: some View {
+        // Minimized with the panel: only the header, and no resizing.
         VStack(alignment: .leading, spacing: 0) {
             header
-            Rectangle().fill(Palette.ink.opacity(0.1)).frame(height: 0.5)
-            content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            if !store.minimized {
+                Rectangle().fill(Palette.ink.opacity(0.1)).frame(height: 0.5)
+                content.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
         }
-        .frame(width: support.width, height: support.height)
+        .frame(width: support.width, height: store.minimized ? nil : support.height)
         .background(Glass())
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Palette.ink.opacity(0.18), lineWidth: 0.5))
-        .overlay { SupportResize(support: support) }
+        .overlay { if !store.minimized { SupportResize(support: support) } }
         .id(store.theme)
     }
 
@@ -57,7 +60,7 @@ struct SupportPanel: View {
             .buttonStyle(.plain)
             .help(L("Скрий панела: модулът се изключва, докато не го пуснеш от Модули", "Hide the panel: the module is off until you turn it on in Modules"))
         }
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, store.minimized ? 12 : 8)
         .gesture(WindowDragGesture())
     }
 

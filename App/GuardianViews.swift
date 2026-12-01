@@ -73,10 +73,11 @@ struct GuardianColumns: View {
                 .frame(width: GLook.width)
             }
             if guardian.selected != nil {
-                card { GuardianPreview(guardian: guardian) }.frame(width: GLook.previewWidth)
+                card { GuardianPreview(guardian: guardian, minimized: store.minimized) }.frame(width: GLook.previewWidth)
             }
         }
-        .frame(height: max(height, GLook.minHeight), alignment: .top)
+        // Minimized with the panel: each column shrinks to its header.
+        .frame(height: store.minimized ? nil : max(height, GLook.minHeight), alignment: .top)
         .id(store.theme)  // redraw in the new theme's colours
     }
 
@@ -105,7 +106,7 @@ struct GuardianColumns: View {
 
     private func card<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
-            .frame(maxHeight: .infinity, alignment: .top)
+            .frame(maxHeight: store.minimized ? nil : .infinity, alignment: .top)
             .background(Glass())
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(Palette.ink.opacity(0.18), lineWidth: 0.5))
@@ -132,14 +133,16 @@ struct GuardianColumns: View {
                 .buttonStyle(.plain)
                 .help(L("Спри: колоната се скрива и не се тегли нищо, докато не я пуснеш от Модули", "Stop: the column goes away and nothing is fetched until you turn it on in Modules"))
             }
-            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
-            Rectangle().fill(Palette.ink.opacity(0.1)).frame(height: 0.5)
-            if let error {
-                Text("⚠︎ \(error)").font(.system(size: 11)).foregroundStyle(GLook.orange).lineLimit(2)
-                    .padding(.horizontal, 14).padding(.vertical, 4)
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) { rows() }.padding(.vertical, 4).padding(.horizontal, 4)
+            .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, store.minimized ? 12 : 8)
+            if !store.minimized {
+                Rectangle().fill(Palette.ink.opacity(0.1)).frame(height: 0.5)
+                if let error {
+                    Text("⚠︎ \(error)").font(.system(size: 11)).foregroundStyle(GLook.orange).lineLimit(2)
+                        .padding(.horizontal, 14).padding(.vertical, 4)
+                }
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) { rows() }.padding(.vertical, 4).padding(.horizontal, 4)
+                }
             }
         }
         .gesture(WindowDragGesture())
@@ -288,9 +291,32 @@ struct E2ERowView: View {
 
 struct GuardianPreview: View {
     @ObservedObject var guardian: GuardianStore
+    /// Minimized with the panel: only the preview's header.
+    var minimized = false
 
     var body: some View {
         let close = { guardian.selected = nil }
+        if minimized {
+            GPreviewHeader(title: title, close: close, bottom: 12)
+        } else {
+            full(close)
+        }
+    }
+
+    private var title: String {
+        switch guardian.selected {
+        case .ci(let id):
+            guard let row = guardian.state?.ci?.rows.first(where: { $0.id == id }) else { return L("Преглед", "Preview") }
+            return CIPreview.title(row)
+        case .e2e(let launch):
+            guard let row = guardian.state?.e2e?.rows.first(where: { $0.launch == launch }) else { return L("Преглед", "Preview") }
+            return E2EPreview.title(row)
+        case nil:
+            return L("Преглед", "Preview")
+        }
+    }
+
+    private func full(_ close: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             switch guardian.selected {
             case .ci(let id):
@@ -317,6 +343,7 @@ struct GuardianPreview: View {
 struct GPreviewHeader: View {
     let title: String
     let close: () -> Void
+    var bottom: CGFloat = 8
 
     var body: some View {
         HStack {
@@ -328,7 +355,7 @@ struct GPreviewHeader: View {
             }
             .buttonStyle(.plain).help(L("Затвори прегледа", "Close the preview"))
         }
-        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 8)
+        .padding(.horizontal, 14).padding(.top, 12).padding(.bottom, bottom)
         .gesture(WindowDragGesture())
     }
 }
@@ -421,7 +448,7 @@ struct CIPreview: View {
     var body: some View {
         let going = row.state == "running" || row.state == "queued"
         VStack(alignment: .leading, spacing: 0) {
-            GPreviewHeader(title: row.main ? "\(row.repo) · \(row.mainBranch ?? "master")" : row.repo, close: close)
+            GPreviewHeader(title: Self.title(row), close: close)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     StateLine(state: row.state)
@@ -460,6 +487,8 @@ struct CIPreview: View {
                        investigate: row.jobs?.isEmpty == false ? { Investigate.ci(row) } : nil)
         }
     }
+
+    static func title(_ row: CIRow) -> String { row.main ? "\(row.repo) · \(row.mainBranch ?? "master")" : row.repo }
 }
 
 struct E2EPreview: View {
@@ -468,7 +497,7 @@ struct E2EPreview: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            GPreviewHeader(title: row.prod ? "E2E gate · ★ ПРОД" : "E2E gate", close: close)
+            GPreviewHeader(title: Self.title(row), close: close)
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     StateLine(state: row.state)
@@ -521,6 +550,8 @@ struct E2EPreview: View {
                        investigate: row.state == "failed" || row.state == "warning" ? { Investigate.e2e(row) } : nil)
         }
     }
+
+    static func title(_ row: E2ERow) -> String { row.prod ? "E2E gate · ★ ПРОД" : "E2E gate" }
 }
 
 /// The window's content: the panel, beside it the CI and e2e columns, and under them the support panel,
