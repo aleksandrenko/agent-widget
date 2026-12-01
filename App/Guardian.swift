@@ -31,6 +31,14 @@ struct GuardianState: Decodable {
         if e2eOn, let e2e { n += e2e.rows.filter { $0.state == "failed" }.count }
         return n
     }
+
+    /// The reds on master: a red default branch in CI, a failed prod e2e launch.
+    func redMasters(ci ciOn: Bool, e2e e2eOn: Bool) -> Int {
+        var n = 0
+        if ciOn, let ci { n += ci.rows.filter { $0.main && ($0.state == "failed" || $0.lastFailed != nil) }.count }
+        if e2eOn, let e2e { n += e2e.rows.filter { $0.prod && $0.state == "failed" }.count }
+        return n
+    }
 }
 
 /// The run open in the preview column.

@@ -296,6 +296,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let red = state.red(ci: ciOn, e2e: e2eOn)
             title.append(NSAttributedString(string: "\(title.length > 0 ? " · " : "")\(state.active(ci: ciOn, e2e: e2eOn))/", attributes: [.font: font]))
             title.append(NSAttributedString(string: "\(red)", attributes: [.font: font, .foregroundColor: red > 0 ? NSColor.systemRed : NSColor.labelColor]))
+            let redMasters = state.redMasters(ci: ciOn, e2e: e2eOn)
+            if redMasters > 0 {
+                title.append(NSAttributedString(string: " " + String(repeating: "●", count: redMasters),
+                                                attributes: [.font: font, .foregroundColor: NSColor.systemRed]))
+            }
         }
         statusItem?.button?.attributedTitle = title
         guard wantsAttention else {
